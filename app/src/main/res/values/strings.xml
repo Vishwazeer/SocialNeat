@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SocialNeat</string>
+    <string name="service_label">SocialNeat focus blocker</string>
+    <string name="a11y_summary">Asks why you opened Instagram, hides the parts you turned off and enforces your time limit.</string>
+    <string name="a11y_description">SocialNeat reads Instagram\'s screen layout (not your messages or posts) to find the stories row, feed, Reels, Explore and Messages, and covers the ones you switched off for this session. It also shows a timer and closes Instagram when your time is up. Nothing leaves your phone.</string>
+</resources>

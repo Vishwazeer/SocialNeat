@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+.DS_Store
+
+# Release signing: never commit
+keystore.properties
+*.jks
+*.keystore
+
+# Local build outputs
+*.apk
