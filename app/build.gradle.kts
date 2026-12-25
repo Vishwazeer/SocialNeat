@@ -20,8 +20,8 @@ android {
         applicationId = "app.socialneat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         // Where in-app updates come from.
         buildConfigField("String", "UPDATE_REPO", "\"Vishwazeer/SocialNeat\"")
     }
@@ -69,4 +69,6 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+
+    testImplementation(libs.junit)
 }

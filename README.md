@@ -54,7 +54,7 @@ Profile, Saved and posting are always available.
 
 **Updates itself.** New versions published here are downloaded and installed automatically whenever the phone is online. This can be turned off in the app.
 
-**Private by design.** SocialNeat reads only Instagram's screen layout (which tab is selected, where the stories row is) to know what to cover. It never reads your messages or posts, has no account, no analytics and no servers. Its only network request is checking this repository for a new release.
+**Private by design.** SocialNeat looks at Instagram's screen to know what to cover: which tab is selected, where the stories row is, and, to keep you on one reel, that reel's author and caption. None of it is saved or sent anywhere. There is no account, no analytics and no server; the only network requests check this repository for a new release and download it. See the [privacy policy](PRIVACY.md).
 
 ## Install
 
@@ -136,7 +136,7 @@ The release APK is shrunk with R8 and signed with that key, at `app/build/output
 2. Build the signed release.
 3. Create a GitHub release tagged `vX.Y.Z` and attach the APK.
 
-Installed copies pick it up the next time they check, within a few hours while online, or straight away with **Check for updates now**.
+Installed copies pick it up the next time they check, within a few hours while online, or straight away with **Check and update now**.
 
 ## Limitations
 

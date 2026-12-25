@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -79,7 +80,11 @@ class MainActivity : ComponentActivity() {
                     onOpenAppInfo = {
                         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                     },
-                    onOpenInstagram = { packageManager.getLaunchIntentForPackage(INSTAGRAM)?.let(::startActivity) },
+                    onOpenInstagram = {
+                        val open = packageManager.getLaunchIntentForPackage(INSTAGRAM)
+                        if (open != null) startActivity(open)
+                        else Toast.makeText(this, "Instagram isn't installed", Toast.LENGTH_SHORT).show()
+                    },
                 )
             }
         }
@@ -249,7 +254,7 @@ private fun UpdatesPanel(context: Context, refresh: Int, onChanged: () -> Unit) 
                 Text("  ·  $status", style = Type.small.copy(color = InkSubtle), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(14.dp))
-            if (auto && !canInstall) {
+            if (!canInstall) {
                 Text("Android needs your OK once before SocialNeat can install its own updates.", style = Type.small.copy(color = Lichen))
                 Spacer(Modifier.height(10.dp))
                 SecondaryButton("Allow installing updates") {
@@ -260,9 +265,9 @@ private fun UpdatesPanel(context: Context, refresh: Int, onChanged: () -> Unit) 
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            SecondaryButton("Check for updates now") {
+            SecondaryButton("Check and update now") {
                 status = "Checking…"
-                Updater.check(context, install = auto) { onChanged() }
+                Updater.check(context, install = true) { onChanged() }
             }
         }
     }
@@ -273,6 +278,12 @@ private fun SetupPanel(onOpenAccessibility: () -> Unit, onOpenAppInfo: () -> Uni
     Panel {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Turn on the blocker", style = Type.title)
+            Text(
+                "SocialNeat uses Android's accessibility permission to see which Instagram screen is open, cover the parts " +
+                    "you switch off, and close Instagram when your time is up. To keep you on one reel, it also checks that " +
+                    "reel's author and caption. None of this is saved or sent anywhere.",
+                style = Type.body.copy(color = Ink),
+            )
             listOf(
                 "Open Accessibility settings, find SocialNeat focus blocker under Downloaded apps and switch it on.",
                 "Greyed out? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again.",

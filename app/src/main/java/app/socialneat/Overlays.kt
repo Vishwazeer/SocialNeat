@@ -36,9 +36,13 @@ private val INK_MUTED = Color.rgb(161, 161, 170)
 private val LICHEN = Color.rgb(156, 196, 169)
 private val EMBER = Color.rgb(229, 130, 110)
 
+/** Outfit is one variable font file; without an explicit weight Android draws it at its thinnest. */
 private fun Context.outfit(weight: Int): Typeface {
-    val base = ResourcesCompat.getFont(this, R.font.outfit) ?: Typeface.DEFAULT
-    return if (Build.VERSION.SDK_INT >= 28) Typeface.create(base, weight, false) else base
+    val sized = Paint().apply {
+        typeface = ResourcesCompat.getFont(this@outfit, R.font.outfit) ?: Typeface.DEFAULT
+        fontVariationSettings = "'wght' $weight"
+    }
+    return sized.typeface
 }
 
 private fun Context.mono(): Typeface = ResourcesCompat.getFont(this, R.font.geist_mono_bold) ?: Typeface.MONOSPACE

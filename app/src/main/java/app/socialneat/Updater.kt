@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -76,6 +77,7 @@ object Updater {
                     setStatus(app, "Version ${tag.removePrefix("v")} is available")
                 } else if (!canInstall(app)) {
                     setStatus(app, "Version ${tag.removePrefix("v")} is ready · allow installs to update")
+                    prefs(app).edit().putLong("update_checked_at", 0).apply() // go ahead as soon as it's allowed
                 } else if (busy()) {
                     setStatus(app, "Version ${tag.removePrefix("v")} will install after Instagram closes")
                     prefs(app).edit().putLong("update_checked_at", 0).apply() // try again soon
@@ -100,7 +102,8 @@ object Updater {
         val conn = URL("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest").openConnection() as HttpURLConnection
         conn.setRequestProperty("Accept", "application/vnd.github+json")
         conn.connectTimeout = 15_000; conn.readTimeout = 15_000
-        if (conn.responseCode != 200) return null
+        if (conn.responseCode == 404) return null // nothing published
+        if (conn.responseCode != 200) throw IOException("GitHub answered ${conn.responseCode}")
         val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         val assets = json.optJSONArray("assets")
         var apk: String? = null
@@ -127,7 +130,13 @@ object Updater {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.connectTimeout = 20_000; conn.readTimeout = 60_000
+        if (conn.responseCode != 200) throw IOException("download answered ${conn.responseCode}")
+        val expected = conn.contentLengthLong
         conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
+        if (expected > 0 && out.length() != expected) throw IOException("download was cut short")
+        // The installer checks the signature; this catches a wrong file before you're asked about it.
+        val info = c.packageManager.getPackageArchiveInfo(out.path, 0)
+        if (info?.packageName != c.packageName) throw IOException("not a SocialNeat package")
         return out
     }
 
@@ -138,6 +147,17 @@ object Updater {
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
+        try {
+            writeAndCommit(c, installer, id, apk)
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
+        } finally {
+            apk.delete()
+        }
+    }
+
+    private fun writeAndCommit(c: Context, installer: PackageInstaller, id: Int, apk: File) {
         installer.openSession(id).use { session ->
             session.openWrite("socialneat.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
