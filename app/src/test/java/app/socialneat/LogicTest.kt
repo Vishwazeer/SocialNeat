@@ -58,10 +58,20 @@ class LogicTest {
     }
 
     @Test
+    fun onlyAQuickReturnResumes() {
+        val paused = Session(PURPOSES.first(), emptySet(), startedAt = 0, endsAt = 300_000).paused(now = 60_000)!!
+        assertTrue(paused.canResume(60_000))
+        assertTrue(paused.canResume(90_000)) // 30 seconds later
+        assertFalse(paused.canResume(90_001))
+        assertFalse(paused.canResume(59_000)) // the phone's clock was turned back
+        assertEquals(null, PausedSession.decode("Saved posts||0|5000|true")) // saved by 1.1.0
+    }
+
+    @Test
     fun finishedSessionsAreNotKept() {
         assertEquals(null, Session(PURPOSES.first(), emptySet(), startedAt = 0, endsAt = 1000).paused(now = 1000))
         assertEquals(null, PausedSession.decode("something else"))
-        assertEquals(emptySet<Section>(), PausedSession.decode("Saved posts||0|5000|true")!!.allowed)
+        assertEquals(emptySet<Section>(), PausedSession.decode("Saved posts||0|5000|true|0")!!.allowed)
     }
 
     @Test

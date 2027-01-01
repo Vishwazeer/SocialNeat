@@ -367,7 +367,7 @@ private fun HomeScreen(
             "When Instagram opens, choose what to show, why you're there and for how long.",
             "Anything you switch off is covered. Locked tabs ignore taps.",
             "When time runs out you can add one minute, once. Then it closes.",
-            "Closing Instagram pauses the timer. Open it again and you carry on until your time is up.",
+            "Closing Instagram pauses the timer. Come back within 30 seconds to carry on. After that, it asks again.",
         ).forEachIndexed { n, text ->
             Row(Modifier.padding(horizontal = 4.dp).reveal(7 + n)) {
                 Text("0${n + 1}", style = Type.mono.copy(color = InkSubtle, fontSize = 13.sp), modifier = Modifier.width(30.dp).padding(top = 3.dp))

@@ -47,7 +47,7 @@ Profile, Saved and posting are always available.
 
 **A daily limit.** Set any limit from 1 minute to 3 hours with a slider. Once today's time is used up, Instagram shows "That's Instagram for today" every time it opens, until midnight.
 
-**Picks up where you left off.** Leaving Instagram (going home, switching apps, locking the screen) pauses the timer. Open it again and the same sections stay covered with the same time left. Once that time is up, the next open asks again.
+**Picks up where you left off.** Leaving Instagram (going home, switching apps, locking the screen) pauses the timer. Come back within 30 seconds and you carry on with the same sections and the same time left. Stay away longer and the session ends, so the next open asks again.
 
 **Updates itself.** New versions published here are downloaded and installed automatically whenever the phone is online. This can be turned off in the app.
 

@@ -28,7 +28,7 @@ KEEP TO YOUR TIME
 • A small timer shows how long you have left.
 • When time is up, close Instagram or take one extra minute, once.
 • Set a daily limit from 1 minute to 3 hours.
-• Leaving Instagram pauses the timer. Open it again and you carry on until your time is up.
+• Leaving Instagram pauses the timer. Come back within 30 seconds to carry on. After that, you choose again.
 
 ONE REEL AT A TIME
 With Reels off, a reel a friend sends you still plays, but swiping doesn't lead to the next one.

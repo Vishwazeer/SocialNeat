@@ -18,8 +18,8 @@ import androidx.core.content.ContextCompat
 /**
  * Watches for Instagram. When it opens, asks for a purpose, time limit and which sections to show.
  * While the session runs it covers the switched-off sections and shows the time left.
- * Closing Instagram (home, another app, screen off) pauses the session and the next open carries on with it;
- * time running out shows the time's-up screen, and only then is the purpose asked again.
+ * Closing Instagram (home, another app, screen off) pauses the session: coming back within
+ * 30 seconds carries on with it, later it asks again. Time running out shows the time's-up screen.
  */
 class FocusService : AccessibilityService(), GateListener {
 
@@ -341,7 +341,7 @@ class FocusService : AccessibilityService(), GateListener {
     /** What Instagram showed when it was last closed: the best guess at what it opens with. */
     private var screenWhenLeft: IgScreen? = null
 
-    /** Instagram is back with time left: same sections, same timer, no questions. Returns false when there's nothing to resume. */
+    /** Instagram is back within moments: same sections, same timer, no questions. Returns false when there's nothing to resume. */
     private fun resumeSession(): Boolean {
         val session = SessionStore.resume(this) ?: return false
         resumedAt = System.currentTimeMillis()
@@ -354,7 +354,7 @@ class FocusService : AccessibilityService(), GateListener {
         return true
     }
 
-    /** Instagram was closed: take everything down and keep any time left for the next open. */
+    /** Instagram was closed: take everything down and keep any time left for a quick return. */
     private fun endSession(reason: String) {
         if (!igInFront && !gate.isShowing && SessionStore.current == null) return
         Log.d(TAG, "session ended: $reason")

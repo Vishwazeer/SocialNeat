@@ -243,7 +243,7 @@ private fun MinuteSegments(selected: Int, maxMinutes: Int, onSelect: (Int) -> Un
     }
 }
 
-/** Shown when Instagram opens, unless there is time left from before. */
+/** Shown when Instagram opens, unless you only left it for a moment. */
 @Composable
 fun GateScreen(
     wins: Int,

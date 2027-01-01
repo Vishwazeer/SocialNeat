@@ -35,6 +35,9 @@ val MINUTE_CHOICES = listOf(2, 5, 10, 15, 30)
 /** When time is up you can add this much, once. */
 const val EXTENSION_MINUTES = 1
 
+/** Come back to Instagram within this time and the session carries on; later, it asks again. */
+const val RETURN_WINDOW_MS = 30_000L
+
 data class Session(
     val purpose: Purpose,
     val allowed: Set<Section>,
@@ -49,24 +52,28 @@ data class Session(
 
     /** What to keep when Instagram is closed early, or null when there's no time worth keeping. */
     fun paused(now: Long = System.currentTimeMillis()): PausedSession? =
-        PausedSession(purpose, allowed, spentMs = now - startedAt, leftMs = remainingMs(now), extended).takeIf { it.leftMs >= 1000 }
+        PausedSession(purpose, allowed, spentMs = now - startedAt, leftMs = remainingMs(now), extended, pausedAt = now).takeIf { it.leftMs >= 1000 }
 }
 
-/** A session waiting for Instagram to be opened again. Time away doesn't count. */
-data class PausedSession(val purpose: Purpose, val allowed: Set<Section>, val spentMs: Long, val leftMs: Long, val extended: Boolean) {
+/** A session waiting a moment for Instagram to be opened again. Time away doesn't count. */
+data class PausedSession(
+    val purpose: Purpose, val allowed: Set<Section>, val spentMs: Long, val leftMs: Long, val extended: Boolean, val pausedAt: Long,
+) {
+    fun canResume(now: Long) = now - pausedAt in 0..RETURN_WINDOW_MS
+
     fun resume(now: Long, leftTodayMs: Long) =
         Session(purpose, allowed, startedAt = now - spentMs, endsAt = now + minOf(leftMs, leftTodayMs), extended)
 
-    fun encode() = listOf(purpose.title, allowed.joinToString(",") { it.name }, spentMs, leftMs, extended).joinToString("|")
+    fun encode() = listOf(purpose.title, allowed.joinToString(",") { it.name }, spentMs, leftMs, extended, pausedAt).joinToString("|")
 
     companion object {
         /** Null when the text isn't a session this version knows. */
         fun decode(text: String): PausedSession? = runCatching {
-            val (title, sections, spent, left, extended) = text.split('|')
+            val p = text.split('|')
             PausedSession(
-                PURPOSES.first { it.title == title },
-                sections.split(',').filter { it.isNotEmpty() }.map(Section::valueOf).toSet(),
-                spent.toLong(), left.toLong(), extended.toBooleanStrict(),
+                PURPOSES.first { it.title == p[0] },
+                p[1].split(',').filter { it.isNotEmpty() }.map(Section::valueOf).toSet(),
+                spentMs = p[2].toLong(), leftMs = p[3].toLong(), extended = p[4].toBooleanStrict(), pausedAt = p[5].toLong(),
             )
         }.getOrNull()
     }
@@ -79,18 +86,20 @@ object SessionStore {
 
     private fun prefs(c: Context) = c.getSharedPreferences("socialneat", Context.MODE_PRIVATE)
 
-    /** Instagram was closed: keep what's left of the session, so the next open carries on. */
+    /** Instagram was closed: keep what's left of the session for a quick return. */
     fun pause(c: Context) {
         val paused = current?.paused()
         current = null
         prefs(c).edit().apply { if (paused != null) putString("paused_session", paused.encode()) else remove("paused_session") }.apply()
     }
 
-    /** Carry on with a paused session, if there is one. */
+    /** Carry on with a session paused moments ago. An older one is dropped. */
     fun resume(c: Context): Session? {
         val paused = prefs(c).getString("paused_session", null)?.let(PausedSession::decode) ?: return null
         prefs(c).edit().remove("paused_session").apply()
-        return paused.resume(System.currentTimeMillis(), DailyLimit.leftMs(c)).also { current = it }
+        val now = System.currentTimeMillis()
+        if (!paused.canResume(now)) return null
+        return paused.resume(now, DailyLimit.leftMs(c)).also { current = it }
     }
 
     /** Times you tapped "Not now" or closed on time. */
