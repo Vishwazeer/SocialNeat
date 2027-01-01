@@ -13,17 +13,15 @@ SocialNeat needs Android's accessibility permission to work. With it, the app:
 - compares the author and caption of the reel you opened with the one on screen, to keep you on one reel;
 - goes back, scrolls, mutes the covered feed or returns to the home screen for you when a section is off or your time is up.
 
-This is used in the moment, kept only in memory, and never saved, sent or shared. The Google Play version explains this and asks you to agree before any of it starts.
+This is used in the moment, kept only in memory, and never saved, sent or shared.
 
 ## What is stored on your phone
 
-Your daily limit, today's minutes in Instagram, how many times you skipped or closed on time, whether a pause is running, whether you agreed to the accessibility use, and, in the GitHub version, your update setting and status. Uninstalling SocialNeat deletes all of it.
+Your daily limit, today's minutes in Instagram, how many times you skipped or closed on time, whether a pause for banking is running, any unfinished session (its reason, sections and time left), and your update setting and status. Uninstalling SocialNeat deletes all of it.
 
 ## Network use
 
-**From Google Play:** SocialNeat has no internet access. Google Play handles updates.
-
-**From GitHub:** SocialNeat contacts GitHub to check for a new release and, if there is one, to download it. GitHub sees your IP address, as with any website, under [its own privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Turning off automatic updates stops the automatic checks.
+SocialNeat contacts GitHub to check for a new release and, if there is one, to download it. GitHub sees your IP address, as with any website, under [its own privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Turning off automatic updates stops the automatic checks.
 
 ## Questions
 

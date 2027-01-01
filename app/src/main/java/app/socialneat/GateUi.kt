@@ -186,8 +186,8 @@ private fun SectionRow(s: Section, on: Boolean, modifier: Modifier, onToggle: ()
             .clip(RoundedCornerShape(16.dp))
             .background(rowBg)
             .clickable(onClick = toggle)
-            .heightIn(min = 68.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -210,7 +210,7 @@ private fun SectionRow(s: Section, on: Boolean, modifier: Modifier, onToggle: ()
 }
 
 @Composable
-private fun MinuteSegments(selected: Int, maxMinutes: Int?, onSelect: (Int) -> Unit) {
+private fun MinuteSegments(selected: Int, maxMinutes: Int, onSelect: (Int) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -221,7 +221,7 @@ private fun MinuteSegments(selected: Int, maxMinutes: Int?, onSelect: (Int) -> U
     ) {
         MINUTE_CHOICES.forEach { m ->
             val on = m == selected
-            val allowed = maxMinutes == null || m <= maxMinutes
+            val allowed = m <= maxMinutes
             val bg by animateColorAsState(if (on) Surface2 else Color.Transparent, label = "seg")
             Column(
                 Modifier
@@ -243,20 +243,23 @@ private fun MinuteSegments(selected: Int, maxMinutes: Int?, onSelect: (Int) -> U
     }
 }
 
-/** Shown every time Instagram opens. */
+/** Shown when Instagram opens, unless there is time left from before. */
 @Composable
 fun GateScreen(
     wins: Int,
-    leftTodayMs: Long?,
+    leftTodayMs: Long,
     onStart: (purpose: Purpose, allowed: Set<Section>, minutes: Int) -> Unit,
     onNotNow: () -> Unit,
 ) {
-    val maxMinutes = leftTodayMs?.let { (it / 60_000L).toInt().coerceAtLeast(1) }
-    fun fit(m: Int) = if (maxMinutes == null) m else m.coerceAtMost(maxMinutes)
+    val maxMinutes = (leftTodayMs / 60_000L).toInt().coerceAtLeast(1)
+    fun fit(m: Int) = m.coerceAtMost(maxMinutes)
 
     var purpose by remember { mutableStateOf<Purpose?>(null) }
     var allowed by remember { mutableStateOf(emptySet<Section>()) }
     var minutes by remember { mutableIntStateOf(fit(5)) }
+    // Once you've set something yourself, picking a reason no longer changes it.
+    var chosenByHand by remember { mutableStateOf(false) }
+    var timeByHand by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(Canvas0)) {
         Column(
@@ -271,33 +274,14 @@ fun GateScreen(
                 Spacer(Modifier.width(10.dp))
                 Text("SocialNeat", style = Type.small.copy(color = InkMuted, fontWeight = FontWeight.Medium))
                 Spacer(Modifier.weight(1f))
-                if (leftTodayMs != null) TodayChip(leftTodayMs)
+                TodayChip(leftTodayMs)
             }
-            Spacer(Modifier.height(22.dp))
-            Text("What are you here for?", style = Type.display, modifier = Modifier.reveal(1))
-
             Spacer(Modifier.height(16.dp))
-            PURPOSES.chunked(2).forEachIndexed { i, row ->
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp).reveal(2 + i),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    row.forEach { p ->
-                        PurposeTile(p, purpose == p, Modifier.weight(1f)) {
-                            purpose = p
-                            allowed = p.allowed
-                            minutes = fit(p.minutes)
-                        }
-                    }
-                }
-            }
-
             // The main event: what Instagram will show.
-            Spacer(Modifier.height(18.dp))
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .reveal(5)
+                    .reveal(1)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Surface1)
                     .border(1.dp, Hairline, RoundedCornerShape(24.dp))
@@ -312,18 +296,42 @@ fun GateScreen(
                 }
                 Section.entries.forEachIndexed { i, s ->
                     val on = s in allowed
-                    SectionRow(s, on, Modifier.reveal(6 + i)) { allowed = if (on) allowed - s else allowed + s }
+                    SectionRow(s, on, Modifier.reveal(2 + i)) {
+                        chosenByHand = true
+                        allowed = if (on) allowed - s else allowed + s
+                    }
                 }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("What are you here for?", style = Type.title, modifier = Modifier.padding(start = 4.dp).reveal(5))
+
+            Spacer(Modifier.height(12.dp))
+            PURPOSES.chunked(2).forEachIndexed { i, row ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp).reveal(6 + i),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { p ->
+                        PurposeTile(p, purpose == p, Modifier.weight(1f)) {
+                            purpose = p
+                            allowed = sectionsFor(p, allowed, chosenByHand)
+                            if (!timeByHand) minutes = fit(p.minutes)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text("FOR HOW LONG", style = Type.label, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+            MinuteSegments(minutes, maxMinutes) {
+                timeByHand = true
+                minutes = it
             }
             Text(
                 "Profile, Saved and posting are always open.",
                 style = Type.small.copy(color = InkSubtle),
                 modifier = Modifier.padding(start = 6.dp, top = 10.dp),
             )
-
-            Spacer(Modifier.height(24.dp))
-            Text("FOR HOW LONG", style = Type.label, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
-            MinuteSegments(minutes, maxMinutes) { minutes = it }
         }
 
         Column(
@@ -384,7 +392,7 @@ fun TimeUpScreen(session: Session, canExtend: Boolean, onLeave: () -> Unit, onEx
         content = {
             Text("Time's up", style = Type.display)
             Spacer(Modifier.height(10.dp))
-            Text("$spent min on ${session.purpose.title.lowercase()}.", style = Type.body.copy(color = Ink))
+            Text("You spent $spent min. You came for: ${session.purpose.title.lowercase()}.", style = Type.body.copy(color = Ink))
             Text(if (canExtend) "Done, or need one more minute?" else "That was your extra minute.", style = Type.body)
         },
         actions = {

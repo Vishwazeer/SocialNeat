@@ -12,7 +12,7 @@ Choose why you're opening Instagram, hide the rest and keep to a time limit.
 
 You open Instagram to check one saved post. Twenty minutes later you've watched every story and scrolled through Reels. SocialNeat puts a pause between you and the app.
 
-Each time Instagram opens, you choose what you're there for, which sections to show and for how long. Everything else stays covered.
+When Instagram opens, you choose what you're there for, which sections to show and for how long. Everything else stays covered.
 
 WHAT YOU CAN SWITCH OFF
 • Stories
@@ -27,8 +27,8 @@ Your profile, saved posts and posting are always available.
 KEEP TO YOUR TIME
 • A small timer shows how long you have left.
 • When time is up, close Instagram or take one extra minute, once.
-• Set a daily limit from a few minutes to 6 hours.
-• Leaving Instagram ends the session. The next time you open it, you choose again.
+• Set a daily limit from 1 minute to 3 hours.
+• Leaving Instagram pauses the timer. Open it again and you carry on until your time is up.
 
 ONE REEL AT A TIME
 With Reels off, a reel a friend sends you still plays, but swiping doesn't lead to the next one.

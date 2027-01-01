@@ -1,11 +1,10 @@
 <p align="center">
-  <img src="docs/logo.svg" width="96" alt="SocialNeat logo" />
+  <img src="docs/play/feature-1024x500.png" width="820" alt="SocialNeat: open Instagram on purpose" />
 </p>
 
 <h1 align="center">SocialNeat</h1>
 
 <p align="center">
-  Open Instagram on purpose.<br/>
   An Android app that asks why you're opening Instagram, hides everything you didn't come for, and holds you to a time limit.
 </p>
 
@@ -17,19 +16,17 @@
 
 ---
 
-You open Instagram to check one saved reel. Twenty minutes later you've watched every story, scrolled the feed and fallen into Reels. SocialNeat puts a pause between you and the app: every time Instagram opens, you choose what you're there for, and only that stays visible.
+You open Instagram to check one saved reel. Twenty minutes later you've watched every story, scrolled the feed and fallen into Reels. SocialNeat puts a pause between you and the app: when Instagram opens, you choose what you're there for, and only that stays visible.
 
 <p align="center">
-  <img src="docs/screenshots/purpose.png" width="260" alt="The purpose screen shown every time Instagram opens" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/covered.png" width="260" alt="The home feed covered during a stories-only session, with the countdown pill" />
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/home.png" width="260" alt="The SocialNeat app: today's usage, daily limit and updates" />
+  <img src="docs/play/screenshot-1.png" width="260" alt="Choosing sections and a reason when Instagram opens" />
+  <img src="docs/play/screenshot-2.png" width="260" alt="Home covered during a session, with the countdown at the top" />
+  <img src="docs/play/screenshot-3.png" width="260" alt="The SocialNeat app with today's time and the daily limit" />
 </p>
 
 ## Features
 
-**Asks every time.** Each time Instagram opens you pick a reason (Saved posts, Reply to DMs, Watch stories, Post something, Look someone up, Just browsing), which sections to show, and for how long (2 to 30 minutes).
+**Asks first.** When Instagram opens, you choose which sections to show, a reason (Saved posts, Reply to DMs, Watch stories, Post something, Look someone up, Just browsing) and for how long (2 to 30 minutes). Picking a reason switches on what it needs, and never changes sections you've already set yourself.
 
 **Hides what you didn't come for.** Six sections can be switched off per session:
 
@@ -48,9 +45,9 @@ Profile, Saved and posting are always available.
 
 **A timer you can see.** A small pill at the top shows the time left and turns coral in the last 30 seconds. When time is up you can close Instagram or take one extra minute, once. After that, the only option is to close.
 
-**A daily limit.** Set any limit from a few minutes to 6 hours with a slider. Once today's time is used up, Instagram shows "That's Instagram for today" every time it opens, until midnight.
+**A daily limit.** Set any limit from 1 minute to 3 hours with a slider. Once today's time is used up, Instagram shows "That's Instagram for today" every time it opens, until midnight.
 
-**Every open is a fresh start.** Leaving Instagram (going home, switching apps, locking the screen) ends the session and throws away any time left. The next open asks again.
+**Picks up where you left off.** Leaving Instagram (going home, switching apps, locking the screen) pauses the timer. Open it again and the same sections stay covered with the same time left. Once that time is up, the next open asks again.
 
 **Updates itself.** New versions published here are downloaded and installed automatically whenever the phone is online. This can be turned off in the app.
 
@@ -98,11 +95,11 @@ app/src/main/java/app/socialneat/
 ├── MainActivity.kt   The app: status, today's usage, daily limit, updates, setup
 ├── Session.kt        Sections, purposes, the running session and the daily limit
 ├── Pause.kt          Pausing for banking apps, and the Quick Settings tile
-├── Consent.kt        The accessibility explanation the Play version shows first
+├── Consent.kt        Accessibility explanation, used only by the Play version
 └── Theme.kt          Colours, type (Outfit and Geist Mono) and the logo mark
 ```
 
-There are two versions. `app/src/github` updates itself from the releases here. `app/src/play` is for Google Play: Play updates it, it has no internet access, and it asks you to agree to the accessibility use first. The store listing is in [`docs/play`](docs/play).
+The released app is the `github` version, which updates itself from the releases here. `app/src/play` and [`docs/play`](docs/play) hold a Google Play version that isn't published.
 
 ## Build from source
 
@@ -132,8 +129,6 @@ Then:
 ```
 
 The release APK is shrunk with R8 and signed with that key, at `app/build/outputs/apk/github/release/app-github-release.apk`. Every release must be signed with the same key, or phones can't update to it.
-
-For Google Play, run `.\gradlew bundlePlayRelease` and upload `app/build/outputs/bundle/playRelease/app-play-release.aab`.
 
 ### Publishing an update
 

@@ -163,9 +163,9 @@ private fun StepButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun TodayPanel(usedMs: Long, limitMin: Int) {
-    val fraction = if (limitMin == 0) 0f else (usedMs / (limitMin * 60_000f)).coerceIn(0f, 1f)
+    val fraction = (usedMs / (limitMin * 60_000f)).coerceIn(0f, 1f)
     val bar by animateFloatAsState(fraction, spring(dampingRatio = 0.9f, stiffness = 120f), label = "bar")
-    val near = limitMin > 0 && fraction >= 0.85f
+    val near = fraction >= 0.85f
     Panel {
         Column {
             Text("TODAY ON INSTAGRAM", style = Type.label)
@@ -173,22 +173,20 @@ private fun TodayPanel(usedMs: Long, limitMin: Int) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(formatDuration(usedMs), style = Type.mono.copy(fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp))
                 Text(
-                    if (limitMin == 0) "  no daily limit" else "  of ${formatLimit(limitMin)}",
+                    "  of ${formatLimit(limitMin)}",
                     style = Type.body, modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
-            if (limitMin > 0) {
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Surface2)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(bar).clip(RoundedCornerShape(3.dp)).background(if (near) Ember else Lichen))
-                }
-                Spacer(Modifier.height(8.dp))
-                val left = (limitMin * 60_000L - usedMs).coerceAtLeast(0)
-                Text(
-                    if (left == 0L) "Limit reached. Instagram stays closed until tomorrow." else "${formatDuration(left)} left today",
-                    style = Type.small.copy(color = if (near) Ember else InkMuted),
-                )
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Surface2)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(bar).clip(RoundedCornerShape(3.dp)).background(if (near) Ember else Lichen))
             }
+            Spacer(Modifier.height(8.dp))
+            val left = (limitMin * 60_000L - usedMs).coerceAtLeast(0)
+            Text(
+                if (left == 0L) "Limit reached. Instagram stays closed until tomorrow." else "${formatDuration(left)} left today",
+                style = Type.small.copy(color = if (near) Ember else InkMuted),
+            )
         }
     }
 }
@@ -201,7 +199,7 @@ private fun LimitPanel(context: Context, refresh: Int, onChanged: () -> Unit) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shown = dragging?.roundToInt() ?: saved
     fun commit(min: Int) {
-        DailyLimit.setLimit(context, min.coerceIn(0, DailyLimit.MAX_MIN))
+        DailyLimit.setLimit(context, min.coerceIn(DailyLimit.MIN_MIN, DailyLimit.MAX_MIN))
         dragging = null
         onChanged()
     }
@@ -211,13 +209,13 @@ private fun LimitPanel(context: Context, refresh: Int, onChanged: () -> Unit) {
             Text("Once it's used up, Instagram won't open again until tomorrow.", style = Type.small)
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StepButton("−", enabled = shown > 0) { commit(shown - 1) }
+                StepButton("−", enabled = shown > DailyLimit.MIN_MIN) { commit(shown - 1) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         formatLimit(shown),
-                        style = Type.mono.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (shown == 0) InkMuted else Ink),
+                        style = Type.mono.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink),
                     )
-                    if (shown > 0) Text("$shown min a day", style = Type.small.copy(color = InkSubtle))
+                    Text("$shown min a day", style = Type.small.copy(color = InkSubtle))
                 }
                 StepButton("+", enabled = shown < DailyLimit.MAX_MIN) { commit(shown + 1) }
             }
@@ -226,13 +224,13 @@ private fun LimitPanel(context: Context, refresh: Int, onChanged: () -> Unit) {
                 value = (dragging ?: saved.toFloat()),
                 onValueChange = { dragging = it },
                 onValueChangeFinished = { dragging?.let { commit(it.roundToInt()) } },
-                valueRange = 0f..DailyLimit.MAX_MIN.toFloat(),
+                valueRange = DailyLimit.MIN_MIN.toFloat()..DailyLimit.MAX_MIN.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = Lichen, activeTrackColor = Lichen, inactiveTrackColor = Surface2,
                 ),
             )
             Row(Modifier.fillMaxWidth()) {
-                Text("No limit", style = Type.small.copy(color = InkSubtle, fontSize = 12.sp))
+                Text(formatLimit(DailyLimit.MIN_MIN), style = Type.small.copy(color = InkSubtle, fontSize = 12.sp))
                 Spacer(Modifier.weight(1f))
                 Text(formatLimit(DailyLimit.MAX_MIN), style = Type.small.copy(color = InkSubtle, fontSize = 12.sp))
             }
@@ -366,10 +364,10 @@ private fun HomeScreen(
         Spacer(Modifier.height(12.dp))
         Text("HOW IT WORKS", style = Type.label, modifier = Modifier.padding(start = 4.dp).reveal(6))
         listOf(
-            "Each time Instagram opens, choose why you're there, what to show and for how long.",
+            "When Instagram opens, choose what to show, why you're there and for how long.",
             "Anything you switch off is covered. Locked tabs ignore taps.",
             "When time runs out you can add one minute, once. Then it closes.",
-            "Closing Instagram ends the session. The next open asks again.",
+            "Closing Instagram pauses the timer. Open it again and you carry on until your time is up.",
         ).forEachIndexed { n, text ->
             Row(Modifier.padding(horizontal = 4.dp).reveal(7 + n)) {
                 Text("0${n + 1}", style = Type.mono.copy(color = InkSubtle, fontSize = 13.sp), modifier = Modifier.width(30.dp).padding(top = 3.dp))

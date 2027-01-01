@@ -16,9 +16,10 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 
 /**
- * Watches for Instagram. Every time it opens, asks for a purpose, time limit and which sections to show.
+ * Watches for Instagram. When it opens, asks for a purpose, time limit and which sections to show.
  * While the session runs it covers the switched-off sections and shows the time left.
- * Closing Instagram (home, another app, screen off) ends the session; time running out shows the time's-up screen.
+ * Closing Instagram (home, another app, screen off) pauses the session and the next open carries on with it;
+ * time running out shows the time's-up screen, and only then is the purpose asked again.
  */
 class FocusService : AccessibilityService(), GateListener {
 
@@ -67,7 +68,7 @@ class FocusService : AccessibilityService(), GateListener {
     override fun onDestroy() {
         running = null
         handler.removeCallbacksAndMessages(null)
-        SessionStore.current = null
+        if (SessionStore.current != null) SessionStore.pause(this)
         runCatching { unregisterReceiver(screenOff) }
         runCatching { unregisterReceiver(homeButton) }
         if (::overlays.isInitialized) overlays.clearAll()
@@ -82,6 +83,9 @@ class FocusService : AccessibilityService(), GateListener {
         if (event.packageName?.toString() != INSTAGRAM || !Consent.given(this)) return
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onInstagramInFront()
+            // Drawing starts before Android reports the new window. Act on that, unless it's the tail end of closing.
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                if (!igInFront && !gate.isShowing && System.currentTimeMillis() - leftAt > CLOSING_MS) onInstagramInFront()
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val tab = tabTapped(event)
                 if (tab != null) coverAhead(tab) else if (isStoryTap(event)) uncoverForStory()
@@ -117,7 +121,7 @@ class FocusService : AccessibilityService(), GateListener {
 
     private fun checkWindows() {
         val now = System.currentTimeMillis()
-        if (gate.isShowing && now - gate.shownAt < 500) return // Instagram may still be opening
+        if (now - maxOf(if (gate.isShowing) gate.shownAt else 0, resumedAt) < OPENING_MS) return // Instagram may still be opening
         val apps = appsOnScreen()
         if (INSTAGRAM !in apps && apps.any { it !in TRANSIENT_PACKAGES }) {
             // Uncover at once, but only end the session after a moment: windows can be missing briefly while they change.
@@ -323,18 +327,42 @@ class FocusService : AccessibilityService(), GateListener {
                 SessionStore.current = null
                 showGate(GateMode.Limit)
             }
-            s == null -> if (!gate.isShowing) showGate(GateMode.Ask)
+            s == null -> if (!gate.isShowing && !resumeSession()) showGate(GateMode.Ask)
             s.isOver() -> if (!gate.isShowing) showGate(GateMode.TimeUp(s))
         }
     }
 
-    /** Instagram was closed: drop the session so the next open asks again. */
+    private var resumedAt = 0L
+    private var leftAt = 0L
+
+    /** Instagram has only just come back, and the home screen may still be fading out behind it. */
+    private fun opening() = System.currentTimeMillis() - resumedAt < OPENING_MS
+
+    /** What Instagram showed when it was last closed: the best guess at what it opens with. */
+    private var screenWhenLeft: IgScreen? = null
+
+    /** Instagram is back with time left: same sections, same timer, no questions. Returns false when there's nothing to resume. */
+    private fun resumeSession(): Boolean {
+        val session = SessionStore.resume(this) ?: return false
+        resumedAt = System.currentTimeMillis()
+        // Cover first and check after, so blocked parts don't flash by while Instagram opens.
+        (screenWhenLeft ?: knownLayout?.let { it.asTab(Tab.HOME, it) })?.let {
+            apply(it, blocksFor(it, session))
+            overlays.showTabLocks(tabLocks(it, session.allowed))
+        }
+        startTicker()
+        return true
+    }
+
+    /** Instagram was closed: take everything down and keep any time left for the next open. */
     private fun endSession(reason: String) {
         if (!igInFront && !gate.isShowing && SessionStore.current == null) return
         Log.d(TAG, "session ended: $reason")
         igInFront = false
-        SessionStore.current = null
+        leftAt = System.currentTimeMillis()
+        if (SessionStore.current != null) SessionStore.pause(this)
         uncoveredUntil = 0
+        screenWhenLeft = lastScreen ?: screenWhenLeft
         lastScreen = null
         lastByTab.clear()
         reelAnchor = null
@@ -367,7 +395,7 @@ class FocusService : AccessibilityService(), GateListener {
     override fun onStart(purpose: Purpose, allowed: Set<Section>, minutes: Int) {
         val now = System.currentTimeMillis()
         val wanted = minutes * 60_000L
-        val length = DailyLimit.leftMs(this)?.let { minOf(it, wanted) } ?: wanted
+        val length = minOf(wanted, DailyLimit.leftMs(this))
         val session = Session(purpose, allowed, startedAt = now, endsAt = now + length)
         SessionStore.current = session
         // The purpose screen stays up until the covers are in place, so blocked parts never flash by.
@@ -409,7 +437,7 @@ class FocusService : AccessibilityService(), GateListener {
     }
 
     override fun onExtend() {
-        val extra = DailyLimit.leftMs(this)?.let { minOf(it, EXTENSION_MINUTES * 60_000L) } ?: (EXTENSION_MINUTES * 60_000L)
+        val extra = minOf(EXTENSION_MINUTES * 60_000L, DailyLimit.leftMs(this))
         SessionStore.current = SessionStore.current?.copy(
             endsAt = System.currentTimeMillis() + extra,
             extended = true,
@@ -485,14 +513,18 @@ class FocusService : AccessibilityService(), GateListener {
     private fun scan() {
         if (gate.isShowing) return overlays.clearBlocks()
         if (System.currentTimeMillis() < uncoveredUntil) return
-        if (igInFront && SessionStore.current != null && homeShowing()) return hideWhileLeaving()
+        if (igInFront && SessionStore.current != null && !opening() && homeShowing()) return hideWhileLeaving()
         val root = instagramRoot() ?: return
         // Instagram is on screen: without a running session it must ask first, however it got here
         // (including when this service starts, or restarts after an update, with Instagram already open).
-        val session = SessionStore.current
-        if (!igInFront || session == null || session.isOver() || DailyLimit.reached(this)) onInstagramInFront()
+        val before = SessionStore.current
+        if (!igInFront || before == null || before.isOver() || DailyLimit.reached(this)) onInstagramInFront()
+        val session = SessionStore.current // it may have just resumed
         if (session == null || gate.isShowing) return overlays.clearBlocks()
         val ig = IgScreen.read(root)
+        // Positions read while the window grows or shrinks are wrong: keep the covers as they are until it settles.
+        val fullWidth = ig.screen.width() >= resources.displayMetrics.widthPixels
+        if (opening() && !fullWidth) return queueScan(32)
         val allowed = session.allowed
         val now = System.currentTimeMillis()
 
@@ -509,7 +541,7 @@ class FocusService : AccessibilityService(), GateListener {
             return
         }
 
-        if (ig.tabBar != null) {
+        if (ig.tabBar != null && fullWidth) {
             lastScreen = ig
             if (ig.storiesTray != null) knownLayout = ig
             ig.selectedTab?.let { lastByTab[it] = ig }
@@ -625,6 +657,8 @@ class FocusService : AccessibilityService(), GateListener {
         private const val TAG = "SocialNeat"
         private const val LEAVE_SETTLE_MS = 700L
         private const val EXIT_GRACE_MS = 600L
+        private const val OPENING_MS = 500L
+        private const val CLOSING_MS = 1500L
         private const val REVEAL_TIMEOUT_MS = 400L
         private const val WATCH_MS = 150L
         private const val GONE_MS = 300L

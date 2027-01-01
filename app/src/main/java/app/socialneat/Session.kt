@@ -7,10 +7,10 @@ import java.time.LocalDate
 /** The parts of Instagram that can be switched off. Profile, Saved and posting are always available. */
 enum class Section(@param:DrawableRes val icon: Int, val label: String, val detail: String) {
     STORIES(R.drawable.ic_stories, "Stories", "Stories row and the story viewer"),
-    FEED(R.drawable.ic_feed, "Home feed", "Posts and suggested reels on Home"),
+    FEED(R.drawable.ic_feed, "Home feed", "Posts and reels on Home"),
     REELS(R.drawable.ic_reels, "Reels", "The endless Reels tab"),
     MESSAGES(R.drawable.ic_chat, "Messages", "Your inbox and chats"),
-    SEARCH(R.drawable.ic_search, "Search", "Find people and accounts by name"),
+    SEARCH(R.drawable.ic_search, "Search", "Find people by name"),
     EXPLORE(R.drawable.ic_explore, "Explore grid", "Suggested posts under Search"),
 }
 
@@ -25,6 +25,10 @@ val PURPOSES = listOf(
     Purpose(R.drawable.ic_search, "Look someone up", setOf(Section.SEARCH), 2),
     Purpose(R.drawable.ic_browse, "Just browsing", emptySet(), 10), // everything starts off: switch on only what you came for
 )
+
+/** What a reason switches on. Sections you have already switched yourself are left exactly as they are. */
+fun sectionsFor(purpose: Purpose, current: Set<Section>, chosenByHand: Boolean): Set<Section> =
+    if (chosenByHand) current else purpose.allowed
 
 val MINUTE_CHOICES = listOf(2, 5, 10, 15, 30)
 
@@ -42,14 +46,52 @@ data class Session(
     fun isOver(now: Long = System.currentTimeMillis()) = now >= endsAt
     fun progress(now: Long = System.currentTimeMillis()) =
         ((now - startedAt).toFloat() / (endsAt - startedAt)).coerceIn(0f, 1f)
+
+    /** What to keep when Instagram is closed early, or null when there's no time worth keeping. */
+    fun paused(now: Long = System.currentTimeMillis()): PausedSession? =
+        PausedSession(purpose, allowed, spentMs = now - startedAt, leftMs = remainingMs(now), extended).takeIf { it.leftMs >= 1000 }
 }
 
-/** The running session lives in memory in the accessibility service's process; preferences hold small stats. */
+/** A session waiting for Instagram to be opened again. Time away doesn't count. */
+data class PausedSession(val purpose: Purpose, val allowed: Set<Section>, val spentMs: Long, val leftMs: Long, val extended: Boolean) {
+    fun resume(now: Long, leftTodayMs: Long) =
+        Session(purpose, allowed, startedAt = now - spentMs, endsAt = now + minOf(leftMs, leftTodayMs), extended)
+
+    fun encode() = listOf(purpose.title, allowed.joinToString(",") { it.name }, spentMs, leftMs, extended).joinToString("|")
+
+    companion object {
+        /** Null when the text isn't a session this version knows. */
+        fun decode(text: String): PausedSession? = runCatching {
+            val (title, sections, spent, left, extended) = text.split('|')
+            PausedSession(
+                PURPOSES.first { it.title == title },
+                sections.split(',').filter { it.isNotEmpty() }.map(Section::valueOf).toSet(),
+                spent.toLong(), left.toLong(), extended.toBooleanStrict(),
+            )
+        }.getOrNull()
+    }
+}
+
+/** The running session lives in memory in the accessibility service's process; preferences hold a paused one and small stats. */
 object SessionStore {
     @Volatile
     var current: Session? = null
 
     private fun prefs(c: Context) = c.getSharedPreferences("socialneat", Context.MODE_PRIVATE)
+
+    /** Instagram was closed: keep what's left of the session, so the next open carries on. */
+    fun pause(c: Context) {
+        val paused = current?.paused()
+        current = null
+        prefs(c).edit().apply { if (paused != null) putString("paused_session", paused.encode()) else remove("paused_session") }.apply()
+    }
+
+    /** Carry on with a paused session, if there is one. */
+    fun resume(c: Context): Session? {
+        val paused = prefs(c).getString("paused_session", null)?.let(PausedSession::decode) ?: return null
+        prefs(c).edit().remove("paused_session").apply()
+        return paused.resume(System.currentTimeMillis(), DailyLimit.leftMs(c)).also { current = it }
+    }
 
     /** Times you tapped "Not now" or closed on time. */
     fun wins(c: Context) = prefs(c).getInt("wins", 0)
@@ -59,14 +101,18 @@ object SessionStore {
 
 /** Today's Instagram time and the daily limit. Changes to the limit apply at once. */
 object DailyLimit {
-    /** Highest limit the slider offers, in minutes; 0 means no limit. */
-    const val MAX_MIN = 360
+    /** The slider's range in minutes. There is always a limit. */
+    const val MIN_MIN = 1
+    const val MAX_MIN = 180
 
     private fun prefs(c: Context) = c.getSharedPreferences("socialneat", Context.MODE_PRIVATE)
     private fun today() = LocalDate.now().toEpochDay()
 
-    /** The daily limit in minutes; 0 means none. */
-    fun limitMin(c: Context): Int = prefs(c).getInt("limit_min", 0)
+    /** The daily limit in minutes. */
+    fun limitMin(c: Context): Int = inRange(prefs(c).getInt("limit_min", MAX_MIN))
+
+    /** Older versions allowed up to 6 hours, or 0 for no limit: both now mean the highest limit. */
+    fun inRange(min: Int): Int = if (min < MIN_MIN) MAX_MIN else min.coerceAtMost(MAX_MIN)
 
     fun setLimit(c: Context, newMin: Int) {
         // Also clears any change an older version had scheduled for tomorrow.
@@ -82,12 +128,8 @@ object DailyLimit {
         prefs(c).edit().putLong("used_day", today()).putLong("used_ms", usedMs(c) + ms).apply()
     }
 
-    /** Milliseconds left today, or null when there is no limit. */
-    fun leftMs(c: Context): Long? {
-        val limit = limitMin(c)
-        if (limit == 0) return null
-        return (limit * 60_000L - usedMs(c)).coerceAtLeast(0)
-    }
+    /** Milliseconds left today. */
+    fun leftMs(c: Context): Long = (limitMin(c) * 60_000L - usedMs(c)).coerceAtLeast(0)
 
     fun reached(c: Context) = leftMs(c) == 0L
 }
@@ -107,4 +149,4 @@ fun formatDuration(ms: Long): String {
     }
 }
 
-fun formatLimit(min: Int) = if (min == 0) "No limit" else formatDuration(min * 60_000L)
+fun formatLimit(min: Int) = formatDuration(min * 60_000L)
