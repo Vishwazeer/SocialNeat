@@ -55,6 +55,12 @@ Profile, Saved and posting are always available.
 
 ## Install
 
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Vishwazeer/SocialNeat"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" height="54" alt="Get it on Obtainium" /></a>
+
+With [Obtainium](https://github.com/ImranR98/Obtainium), tap the button on your phone, or choose **Add App** and paste `https://github.com/Vishwazeer/SocialNeat`. Then start at step 2, and turn off **Install updates automatically** in SocialNeat so only one of them handles updates.
+
+Without Obtainium:
+
 1. Download **`SocialNeat-v*.apk`** from the [latest release](https://github.com/Vishwazeer/SocialNeat/releases/latest) on your phone and open it. Allow your browser or file manager to install apps if Android asks.
 2. Open SocialNeat and tap **Open Accessibility settings**. Find **SocialNeat focus blocker** (on Xiaomi it's under *Downloaded apps*) and turn it on.
 3. If that switch is greyed out ("Restricted setting"), open **App info** for SocialNeat, tap **⋮** at the top right, choose **Allow restricted settings**, then go back to step 2.
