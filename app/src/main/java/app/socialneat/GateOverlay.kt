@@ -102,9 +102,17 @@ class GateOverlay(private val context: Context, private val listener: GateListen
         is GateMode.TimeUp, GateMode.Limit -> listener.onLeave()
     }
 
+    /** Still drawn, but no longer in use: Instagram is being covered behind it. */
+    private var lingering = false
+
+    /** When the screen came up, to tell a real exit from Instagram still opening. */
+    var shownAt = 0L
+        private set
+
     fun show(newMode: GateMode) {
         mode = newMode
         if (isShowing) return
+        if (lingering) hide()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -119,11 +127,27 @@ class GateOverlay(private val context: Context, private val listener: GateListen
             if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
         }
         isShowing = runCatching { wm.addView(root, params) }.isSuccess
+        shownAt = System.currentTimeMillis()
+    }
+
+    /**
+     * Stop taking input but stay visible, so the covers can go up before Instagram is seen.
+     * Call [hide] when they are ready.
+     */
+    fun linger() {
+        if (!isShowing) return
+        isShowing = false
+        lingering = true
+        val params = root.layoutParams as WindowManager.LayoutParams
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { wm.updateViewLayout(root, params) }
     }
 
     fun hide() {
-        if (!isShowing) return
+        if (!isShowing && !lingering) return
         runCatching { wm.removeView(root) }
         isShowing = false
+        lingering = false
     }
 }

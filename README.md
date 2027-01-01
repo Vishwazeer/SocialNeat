@@ -97,19 +97,22 @@ app/src/main/java/app/socialneat/
 ├── GateUi.kt         Purpose, time's-up and daily-limit screens
 ├── MainActivity.kt   The app: status, today's usage, daily limit, updates, setup
 ├── Session.kt        Sections, purposes, the running session and the daily limit
-├── Updater.kt        In-app updates from GitHub releases
+├── Pause.kt          Pausing for banking apps, and the Quick Settings tile
+├── Consent.kt        The accessibility explanation the Play version shows first
 └── Theme.kt          Colours, type (Outfit and Geist Mono) and the logo mark
 ```
+
+There are two versions. `app/src/github` updates itself from the releases here. `app/src/play` is for Google Play: Play updates it, it has no internet access, and it asks you to agree to the accessibility use first. The store listing is in [`docs/play`](docs/play).
 
 ## Build from source
 
 Requirements: Android Studio (or JDK 17 and the Android SDK with API 37).
 
 ```powershell
-.\gradlew assembleDebug
+.\gradlew assembleGithubDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/`.
+The debug APK is written to `app/build/outputs/apk/github/debug/`.
 
 ### Signed release
 
@@ -125,10 +128,12 @@ keyPassword=...
 Then:
 
 ```powershell
-.\gradlew assembleRelease
+.\gradlew assembleGithubRelease
 ```
 
-The release APK is shrunk with R8 and signed with that key, at `app/build/outputs/apk/release/app-release.apk`. Every release must be signed with the same key, or phones can't update to it.
+The release APK is shrunk with R8 and signed with that key, at `app/build/outputs/apk/github/release/app-github-release.apk`. Every release must be signed with the same key, or phones can't update to it.
+
+For Google Play, run `.\gradlew bundlePlayRelease` and upload `app/build/outputs/bundle/playRelease/app-play-release.aab`.
 
 ### Publishing an update
 
@@ -142,6 +147,7 @@ Installed copies pick it up the next time they check, within a few hours while o
 
 - **Android only.** iOS doesn't allow one app to look inside or change another.
 - **Instagram updates can rename views.** Blocking for that part then stops until [`IgScreen.kt`](app/src/main/java/app/socialneat/IgScreen.kt) is updated.
+- **Some banking apps refuse to run** while an accessibility app from outside the Play Store is on. Tap **Pause for banking** in SocialNeat, or its Quick Settings tile, to switch it fully off first. To let it switch itself back on after about 15 minutes, run this once from a computer: `adb shell pm grant app.socialneat android.permission.WRITE_SECURE_SETTINGS`
 - **It can be switched off.** Turning off the accessibility service or uninstalling the app turns blocking off; Android doesn't let an app prevent that.
 - **Some phones stop background services.** Check the battery and autostart settings above if blocking stops after a while.
 

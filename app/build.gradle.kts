@@ -20,10 +20,19 @@ android {
         applicationId = "app.socialneat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
-        // Where in-app updates come from.
-        buildConfigField("String", "UPDATE_REPO", "\"Vishwazeer/SocialNeat\"")
+        versionCode = 5
+        versionName = "1.1.0"
+    }
+
+    flavorDimensions += "store"
+    productFlavors {
+        // Published on GitHub: updates itself from the releases there.
+        create("github") {
+            dimension = "store"
+            buildConfigField("String", "UPDATE_REPO", "\"Vishwazeer/SocialNeat\"")
+        }
+        // Published on Google Play: updated by Play, no network access.
+        create("play") { dimension = "store" }
     }
 
     signingConfigs {

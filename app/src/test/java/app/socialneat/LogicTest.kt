@@ -6,18 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LogicTest {
-    @Test fun newerVersionsAreFound() {
-        assertTrue(Updater.isNewer("v1.0.1", "1.0.0"))
-        assertTrue(Updater.isNewer("v1.10.0", "1.9.9"))
-        assertTrue(Updater.isNewer("v2", "1.9"))
-    }
-
-    @Test fun sameOrOlderVersionsAreNot() {
-        assertFalse(Updater.isNewer("v1.0.1", "1.0.1"))
-        assertFalse(Updater.isNewer("v1.0", "1.0.0"))
-        assertFalse(Updater.isNewer("v1.0.0", "1.0.1"))
-    }
-
     @Test fun timesReadNaturally() {
         assertEquals("2:00", formatRemaining(120_000))
         assertEquals("0:01", formatRemaining(1))
@@ -32,4 +20,15 @@ class LogicTest {
         assertTrue(s.isOver(1000))
         assertEquals(0.5f, s.progress(500), 0.001f)
     }
+
+    @Test
+    fun resumingKeepsOtherAccessibilityApps() {
+        assertEquals("a/b", withService(null, "a/b"))
+        assertEquals("x/y:a/b", withService("x/y", "a/b"))
+        assertEquals("x/y:a/b", withService("a/b:x/y", "a/b"))
+    }
+
+    @Test
+    fun justBrowsingStartsWithEverythingOff() =
+        assertEquals(emptySet<Section>(), PURPOSES.single { it.title == "Just browsing" }.allowed)
 }

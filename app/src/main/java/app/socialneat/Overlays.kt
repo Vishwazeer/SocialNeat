@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
@@ -51,7 +52,7 @@ private fun Context.mono(): Typeface = ResourcesCompat.getFont(this, R.font.geis
  * Draws accessibility overlays over Instagram: opaque panels that hide (and swallow taps on)
  * the switched-off sections, plus a small countdown pill.
  */
-class Overlays(private val context: Context) {
+class Overlays(private val context: Context, private val onHomeSwipe: () -> Unit) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var pill: PillView? = null
     private var pillAdded = false
@@ -128,108 +129,120 @@ class Overlays(private val context: Context) {
         }
     }
 
-    /** Panel windows stay added for the whole session; hiding one just shrinks it to nothing (much faster than re-adding). */
-    private val pool = mutableMapOf<Block, View>()
-    private val visible = mutableMapOf<Block, Rect>()
+    /**
+     * Overlay windows stay added, at their size and already drawn, for the whole session. Hiding one only makes it
+     * fully transparent and lets touches through, so showing it again needs no new surface and no redraw.
+     */
+    private class Pane(val view: View, var rect: Rect, var shown: Boolean)
+
+    private fun paneParams(rect: Rect, shown: Boolean) = paramsFor(rect).apply {
+        if (!shown) {
+            alpha = 0f
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+    }
+
+    private fun addPane(view: View, rect: Rect, shown: Boolean): Pane? {
+        if (runCatching { wm.addView(view, paneParams(rect, shown)) }.isFailure) return null
+        return Pane(view, Rect(rect), shown)
+    }
+
+    /** Move a pane to [rect] and show it, or hide it where it is when [rect] is null. */
+    private fun place(pane: Pane, rect: Rect?) {
+        if (if (rect == null) !pane.shown else pane.shown && pane.rect == rect) return
+        if (rect != null) pane.rect = Rect(rect)
+        pane.shown = rect != null
+        runCatching { wm.updateViewLayout(pane.view, paneParams(pane.rect, pane.shown)) }
+    }
+
+    private fun placeAll(panes: MutableList<Pane>, rects: List<Rect>, make: () -> View) {
+        panes.forEachIndexed { i, p -> place(p, rects.getOrNull(i)) }
+        for (i in panes.size until rects.size) panes += addPane(make(), rects[i], shown = true) ?: return
+    }
+
+    private val panels = mutableMapOf<Block, Pane>()
 
     private fun key(b: Block) = b.copy(rect = Rect())
 
-    private fun hiddenParams() = baseParams(touchable = false).apply { width = 0; height = 0 }
-
-    private fun viewFor(b: Block): View? = pool.getOrPut(key(b)) {
-        val v = makePanel(b).apply { visibility = View.INVISIBLE }
-        if (runCatching { wm.addView(v, hiddenParams()) }.isFailure) return null
-        v
+    /** Build panels ahead of time, hidden, so showing them later is instant. */
+    fun prewarm(blocks: List<Block>) {
+        for (b in blocks) {
+            val k = key(b)
+            if (k !in panels) addPane(makePanel(b), b.rect, shown = false)?.let { panels[k] = it }
+        }
     }
-
-    /** Build panels ahead of time so showing them later costs only a layout update. */
-    fun prewarm(blocks: List<Block>) = blocks.forEach { viewFor(it) }
 
     /** Show exactly these blocks. */
     fun show(blocks: List<Block>) {
         val wanted = blocks.associateBy(::key)
-        for ((k, v) in pool) {
-            if (k !in wanted && k in visible) {
-                visible.remove(k)
-                v.visibility = View.INVISIBLE
-                runCatching { wm.updateViewLayout(v, hiddenParams()) }
-            }
-        }
+        // New covers go up before old ones come down, so nothing shows through in between.
         for ((k, b) in wanted) {
-            val v = viewFor(b) ?: continue
-            if (visible[k] != b.rect) {
-                visible[k] = Rect(b.rect)
-                v.visibility = View.VISIBLE
-                runCatching { wm.updateViewLayout(v, paramsFor(b.rect)) }
-            }
+            val pane = panels[k]
+            if (pane != null) place(pane, b.rect) else addPane(makePanel(b), b.rect, shown = true)?.let { panels[k] = it }
         }
+        for ((k, pane) in panels) if (k !in wanted) place(pane, null)
     }
 
     // ---- tab locks: invisible tap-catchers over switched-off tabs, so Instagram never opens them ----
 
-    private val locks = mutableListOf<View>()
+    private val locks = mutableListOf<Pane>()
 
-    fun showTabLocks(rects: List<Rect>) {
-        while (locks.size < rects.size) {
-            val v = TabLockView(context)
-            if (runCatching { wm.addView(v, hiddenParams()) }.isFailure) return
-            locks += v
-        }
-        locks.forEachIndexed { i, v ->
-            val r = rects.getOrNull(i)
-            val params = if (r == null) hiddenParams() else paramsFor(r)
-            if ((v.tag as? Rect) != r) {
-                v.tag = r?.let(::Rect)
-                v.visibility = if (r == null) View.INVISIBLE else View.VISIBLE
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-        }
-    }
+    fun showTabLocks(rects: List<Rect>) = placeAll(locks, rects) { TabLockView(context) }
 
     // ---- skirt: plain cover around Instagram's floating tab bar, leaving only the tab buttons open ----
 
-    private val skirts = mutableListOf<View>()
+    private val skirts = mutableListOf<Pane>()
 
-    fun showSkirt(rects: List<Rect>) {
-        while (skirts.size < rects.size) {
-            val v = View(context).apply { setBackgroundColor(CANVAS); isClickable = true }
-            if (runCatching { wm.addView(v, hiddenParams()) }.isFailure) return
-            skirts += v
-        }
-        skirts.forEachIndexed { i, v ->
-            val r = rects.getOrNull(i)
-            if ((v.tag as? Rect) != r) {
-                v.tag = r?.let(::Rect)
-                v.visibility = if (r == null) View.INVISIBLE else View.VISIBLE
-                runCatching { wm.updateViewLayout(v, if (r == null) hiddenParams() else paramsFor(r)) }
+    fun showSkirt(rects: List<Rect>) = placeAll(skirts, rects, ::makeSkirt)
+
+    /**
+     * The strip along the bottom edge is also where the swipe to the home screen starts. When Android takes that
+     * touch over for its own gesture, the strip gets a cancel: the earliest sign that Instagram is being left.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeSkirt() = View(context).apply {
+        setBackgroundColor(CANVAS)
+        isClickable = true
+        var fromBottomEdge = false
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN ->
+                    fromBottomEdge = v.width >= resources.displayMetrics.widthPixels && e.y > v.height - context.dp(48f)
+                MotionEvent.ACTION_CANCEL -> if (fromBottomEdge) onHomeSwipe()
             }
+            false
         }
+    }
+
+    /**
+     * Build the tab bar's covers and locks ahead of time, hidden. Makes one per call, so the purpose screen
+     * stays responsive; returns whether there is more to do.
+     */
+    fun prewarmTabBar(skirtRects: List<Rect>, lockRects: List<Rect>): Boolean {
+        val (panes, view, rect) = when {
+            skirts.size < skirtRects.size -> Triple(skirts, makeSkirt(), skirtRects[skirts.size])
+            locks.size < lockRects.size -> Triple(locks, TabLockView(context), lockRects[locks.size])
+            else -> return false
+        }
+        panes += addPane(view, rect, shown = false) ?: return false
+        return true
     }
 
     // ---- reel guard: catches swipes over a single opened reel so you can't scroll on to the next ----
 
-    private var guard: ReelGuardView? = null
-    private var guardRect: Rect? = null
+    private var guard: Pane? = null
 
     fun showReelGuard(rect: Rect?, onTap: () -> Unit) {
-        if (rect == null && guard == null) return
-        val g = guard ?: ReelGuardView(context).also {
-            if (runCatching { wm.addView(it, hiddenParams()) }.isFailure) return
-            guard = it
-        }
-        g.onTap = onTap
-        if (rect == guardRect) return
-        guardRect = rect?.let(::Rect)
-        g.visibility = if (rect == null) View.INVISIBLE else View.VISIBLE
-        runCatching { wm.updateViewLayout(g, if (rect == null) hiddenParams() else paramsFor(rect)) }
+        val g = guard
+        if (g != null) return place(g, rect)
+        if (rect != null) guard = addPane(ReelGuardView(context).also { it.onTap = onTap }, rect, shown = true)
     }
 
     private fun removeAllPanels() {
-        (pool.values + locks + skirts + listOfNotNull(guard)).forEach { runCatching { wm.removeView(it) } }
-        pool.clear(); visible.clear(); locks.clear(); skirts.clear()
-        guard = null; guardRect = null
+        (panels.values + locks + skirts + listOfNotNull(guard)).forEach { runCatching { wm.removeView(it.view) } }
+        panels.clear(); locks.clear(); skirts.clear()
+        guard = null
     }
-
 
     fun showPill(@DrawableRes icon: Int, time: String, progress: Float, urgent: Boolean) {
         val p = pill ?: PillView(context).also { pill = it }
@@ -257,8 +270,9 @@ class Overlays(private val context: Context) {
         showReelGuard(null) {}
     }
 
-    /** Session over: remove every window. */
+    /** Session over: make everything vanish at once, then remove the windows. */
     fun clearAll() {
+        clearBlocks()
         removeAllPanels()
         hidePill()
     }

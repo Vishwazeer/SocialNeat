@@ -5,10 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,22 +29,31 @@ class FocusService : AccessibilityService(), GateListener {
     private var igInFront = false
     private var scanQueued = false
     private var lastBackAt = 0L
-    private var ignoredPackages = setOf<String>()
+    private var homePackage: String? = null
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = endSession("screen off")
     }
 
+    /** Sent the moment the Home or Recents button is pressed. */
+    private val homeButton = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra("reason") in setOf("homekey", "recentapps")) uncoverForExit()
+        }
+    }
+
     override fun onServiceConnected() {
-        overlays = Overlays(this)
+        overlays = Overlays(this, ::uncoverForExit)
         gate = GateOverlay(this, this)
-        ignoredPackages = TRANSIENT_PACKAGES + setOfNotNull(
-            packageName,
-            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'),
-        )
+        running = this
+        homePackage = packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY,
+        )?.activityInfo?.packageName
         ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        @Suppress("DEPRECATION") // only sending it is restricted
+        ContextCompat.registerReceiver(this, homeButton, IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS), ContextCompat.RECEIVER_NOT_EXPORTED)
         handler.postDelayed(updateCheck, 20_000)
-        queueScan(300) // Instagram may already be open
+        if (Consent.given(this)) queueScan(300) // Instagram may already be open
     }
 
     /** Looks for a new SocialNeat release now and then; never installs while Instagram is open. */
@@ -56,9 +65,11 @@ class FocusService : AccessibilityService(), GateListener {
     }
 
     override fun onDestroy() {
+        running = null
         handler.removeCallbacksAndMessages(null)
         SessionStore.current = null
         runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(homeButton) }
         if (::overlays.isInitialized) overlays.clearAll()
         if (::gate.isInitialized) gate.hide()
         super.onDestroy()
@@ -66,50 +77,102 @@ class FocusService : AccessibilityService(), GateListener {
 
     override fun onInterrupt() {}
 
+    /** Android only sends events from Instagram here (see accessibility_config.xml); other apps are never listened to. */
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) {
-            // Usually our own overlays, but it can also be the SocialNeat app being opened.
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !gate.isShowing) confirmLeft(pkg)
-            return
-        }
-        if (pkg in ignoredPackages) {
-            if (igInFront) queueScan(50) // the keyboard may have opened or closed
-            return
-        }
-
-        if (pkg == INSTAGRAM) {
-            when (event.eventType) {
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onInstagramInFront()
-                AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                    val tab = tabTapped(event)
-                    if (tab != null) coverAhead(tab) else if (isStoryTap(event)) uncoverForStory()
-                }
+        if (event.packageName?.toString() != INSTAGRAM || !Consent.given(this)) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> onInstagramInFront()
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val tab = tabTapped(event)
+                if (tab != null) coverAhead(tab) else if (isStoryTap(event)) uncoverForStory()
             }
-            // Screen checks are cheap (direct id lookups), so react on the next frame.
-            queueScan(if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) 16L else 0L)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            confirmLeft(pkg)
+        }
+        // Screen checks are cheap (direct id lookups), so react on the next frame.
+        queueScan(if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) 16L else 0L)
+    }
+
+    // ---- noticing that Instagram was left ---------------------------------------------------
+
+    private var goneSince = 0L
+    private var lastKeyboardTop: Int? = null
+
+    /** Other apps send us nothing, so while Instagram is open, look at which windows are on screen a few times a second. */
+    private val watchWindows = object : Runnable {
+        override fun run() {
+            if (!igInFront) return
+            try {
+                checkWindows()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "window check failed", e)
+            }
+            if (igInFront) handler.postDelayed(this, WATCH_MS)
         }
     }
 
-    /** Check a moment later, once windows settle, that Instagram is really gone from the screen. */
-    private fun confirmLeft(pkg: String) {
-        handler.postDelayed({ if (!instagramOnScreen()) endSession("left for $pkg") }, 250)
+    private fun startWatching() {
+        goneSince = 0
+        handler.removeCallbacks(watchWindows)
+        handler.postDelayed(watchWindows, WATCH_MS)
     }
 
-    /**
-     * True when another app is clearly in front. Backs up the window events, which can be late or missing,
-     * so covers never stay behind over something else.
-     */
-    private fun anotherAppInFront(): Boolean {
-        val active = rootInActiveWindow?.packageName?.toString() ?: return false
-        return active != INSTAGRAM && active !in TRANSIENT_PACKAGES && !instagramOnScreen()
+    private fun checkWindows() {
+        val now = System.currentTimeMillis()
+        if (gate.isShowing && now - gate.shownAt < 500) return // Instagram may still be opening
+        val apps = appsOnScreen()
+        if (INSTAGRAM !in apps && apps.any { it !in TRANSIENT_PACKAGES }) {
+            // Uncover at once, but only end the session after a moment: windows can be missing briefly while they change.
+            if (!gate.isShowing) {
+                overlays.clearBlocks()
+                overlays.hidePill()
+            }
+            if (goneSince == 0L) goneSince = now
+            if (now - goneSince >= GONE_MS) endSession("another app is in front")
+            return
+        }
+        goneSince = 0
+        if (gate.isShowing || SessionStore.current == null || now < uncoveredUntil) return
+        if (homePackage in apps) return hideWhileLeaving()
+        val keyboard = keyboardTop()
+        if (keyboard != lastKeyboardTop) {
+            lastKeyboardTop = keyboard
+            queueScan(0)
+        }
+    }
+
+    /** Names of the apps with a window on screen. Nothing else about them is looked at. */
+    private fun appsOnScreen(): Set<String> = windows
+        .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        .mapNotNullTo(mutableSetOf()) { it.root?.packageName?.toString() }
+
+    /** Until then covers stay down, because Instagram looks like it's being left. */
+    private var uncoveredUntil = 0L
+
+    /** Instagram is starting to close: covers go now. If it turns out to stay, they are back in a moment. */
+    private fun uncoverForExit() {
+        if (gate.isShowing) return endSession("home button on a SocialNeat screen")
+        if (!igInFront || SessionStore.current == null) return
+        uncoveredUntil = System.currentTimeMillis() + EXIT_GRACE_MS
+        overlays.clearBlocks()
+        overlays.hidePill()
+        handler.postDelayed({ queueScan(0) }, EXIT_GRACE_MS)
+    }
+
+    /** The home screen is visible behind a shrinking Instagram: the covers must not outlive it. */
+    private fun homeShowing(): Boolean = homePackage != null && homePackage in appsOnScreen()
+
+    /** Take everything down now; if the gesture is cancelled, the next check puts it back. */
+    private fun hideWhileLeaving() {
+        overlays.clearBlocks()
+        overlays.hidePill()
+        if (!instagramOnScreen()) endSession("home screen in front") else queueScan(60)
     }
 
     // ---- instant cover on tab taps ---------------------------------------------------------
 
     private var lastScreen: IgScreen? = null
+
+    /** Kept between sessions: this phone's real layout, for building the next session's covers at the right size. */
+    private var knownLayout: IgScreen? = null
     private val lastByTab = mutableMapOf<Tab, IgScreen>()
 
     private fun tabTapped(event: AccessibilityEvent): Tab? {
@@ -250,7 +313,10 @@ class FocusService : AccessibilityService(), GateListener {
     private fun onInstagramInFront() {
         val settling = leavingUntil - System.currentTimeMillis()
         if (settling > 0) return queueScan(settling + 50) // still here after that? then ask again
-        igInFront = true
+        if (!igInFront) {
+            igInFront = true
+            startWatching()
+        }
         val s = SessionStore.current
         when {
             DailyLimit.reached(this) -> {
@@ -268,6 +334,7 @@ class FocusService : AccessibilityService(), GateListener {
         Log.d(TAG, "session ended: $reason")
         igInFront = false
         SessionStore.current = null
+        uncoveredUntil = 0
         lastScreen = null
         lastByTab.clear()
         reelAnchor = null
@@ -278,6 +345,17 @@ class FocusService : AccessibilityService(), GateListener {
     private fun showGate(mode: GateMode) {
         overlays.clearAll()
         gate.show(mode)
+        // While you're choosing, get the covers every session needs ready behind the screen.
+        handler.removeCallbacks(prewarmTabBar)
+        if (mode == GateMode.Ask) handler.postDelayed(prewarmTabBar, 700)
+    }
+
+    private val prewarmTabBar = object : Runnable {
+        override fun run() {
+            val t = knownLayout ?: return
+            if (!gate.isShowing) return
+            if (overlays.prewarmTabBar(skirtRects(t), tabLocks(t.asTab(Tab.HOME, t), emptySet()))) handler.postDelayed(this, 100)
+        }
     }
 
     private fun goHome() {
@@ -292,12 +370,28 @@ class FocusService : AccessibilityService(), GateListener {
         val length = DailyLimit.leftMs(this)?.let { minOf(it, wanted) } ?: wanted
         val session = Session(purpose, allowed, startedAt = now, endsAt = now + length)
         SessionStore.current = session
-        gate.hide()
+        // The purpose screen stays up until the covers are in place, so blocked parts never flash by.
+        gate.linger()
+        val m = resources.displayMetrics
+        val t = knownLayout ?: IgScreen.template(m.widthPixels, m.heightPixels)
+        overlays.prewarm(listOf(Tab.HOME, Tab.SEARCH).flatMap { blocksFor(t.asTab(it, t), session) })
         startTicker()
-        val t = IgScreen.template()
-        overlays.prewarm(Tab.entries.flatMap { blocksFor(t.asTab(it, t), session) } + reelBlock(t.screen))
-        queueScan(0)
+        revealWhenCovered(now + REVEAL_TIMEOUT_MS)
     }
+
+    /** Drop the lingering purpose screen once Instagram's screen was read and covered, or after a short timeout. */
+    private fun revealWhenCovered(deadline: Long) {
+        if (gate.isShowing) return // time or the daily limit ran out meanwhile
+        val covered = instagramRoot() != null && lastCoveredAt >= deadline - REVEAL_TIMEOUT_MS
+        if (covered || System.currentTimeMillis() >= deadline) {
+            handler.postDelayed({ if (!gate.isShowing) gate.hide() }, 48) // let the covers reach the screen first
+        } else {
+            queueScan(0)
+            handler.postDelayed({ revealWhenCovered(deadline) }, 16)
+        }
+    }
+
+    private var lastCoveredAt = 0L
 
     override fun onNotNow() {
         SessionStore.addWin(this)
@@ -348,7 +442,6 @@ class FocusService : AccessibilityService(), GateListener {
         lastTickAt = now
         val s = SessionStore.current
         if (s == null || !igInFront || gate.isShowing) return overlays.hidePill()
-        if (anotherAppInFront()) return endSession("another app is in front")
         // Count time spent in Instagram toward today's limit.
         DailyLimit.addUsage(this, sinceLast)
         if (DailyLimit.reached(this)) {
@@ -356,6 +449,7 @@ class FocusService : AccessibilityService(), GateListener {
             return showGate(GateMode.Limit)
         }
         if (s.isOver(now)) return showGate(GateMode.TimeUp(s))
+        if (now < uncoveredUntil) return
         queueScan(0) // catches anything the events missed
         val left = s.remainingMs(now)
         overlays.showPill(s.purpose.icon, formatRemaining(left), s.progress(now), urgent = left < 30_000)
@@ -379,17 +473,19 @@ class FocusService : AccessibilityService(), GateListener {
         handler.postDelayed(scanRunnable, delayMs)
     }
 
-    private fun instagramOnScreen(): Boolean = rootInActiveWindow?.packageName == INSTAGRAM || windows.any {
-        it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root?.packageName == INSTAGRAM
-    }
+    private fun instagramOnScreen(): Boolean = rootInActiveWindow?.packageName == INSTAGRAM || INSTAGRAM in appsOnScreen()
 
     private fun instagramRoot(): AccessibilityNodeInfo? {
         rootInActiveWindow?.takeIf { it.packageName == INSTAGRAM }?.let { return it }
-        return windows.firstNotNullOfOrNull { w -> w.root?.takeIf { it.packageName == INSTAGRAM && w.isActive } }
+        // Only app windows: asking each of our own covers for its content would be slow and pointless.
+        return windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            ?.root?.takeIf { it.packageName == INSTAGRAM }
     }
 
     private fun scan() {
         if (gate.isShowing) return overlays.clearBlocks()
+        if (System.currentTimeMillis() < uncoveredUntil) return
+        if (igInFront && SessionStore.current != null && homeShowing()) return hideWhileLeaving()
         val root = instagramRoot() ?: return
         // Instagram is on screen: without a running session it must ask first, however it got here
         // (including when this service starts, or restarts after an update, with Instagram already open).
@@ -415,6 +511,7 @@ class FocusService : AccessibilityService(), GateListener {
 
         if (ig.tabBar != null) {
             lastScreen = ig
+            if (ig.storiesTray != null) knownLayout = ig
             ig.selectedTab?.let { lastByTab[it] = ig }
         }
         val keyboardTop = keyboardTop()
@@ -424,7 +521,20 @@ class FocusService : AccessibilityService(), GateListener {
         apply(ig, blocks.mapNotNull { b -> b.rect.above(keyboardTop)?.let { b.copy(rect = it) } })
         overlays.showReelGuard(guard, ::toggleReelPlayback)
         overlays.showTabLocks(tabLocks(ig, allowed).mapNotNull { it.above(keyboardTop) })
+        lastCoveredAt = now
+        if (ig.selectedTab == Tab.HOME && Section.FEED !in allowed) muteFeed(root, now)
         keepStoriesInView(ig, allowed, now)
+    }
+
+    private var lastMuteAt = 0L
+
+    /** Feed videos keep playing under the cover: switch their sound off with Instagram's own button. */
+    private fun muteFeed(root: AccessibilityNodeInfo, now: Long) {
+        if (now - lastMuteAt < 500) return // give the button time to change
+        val button = IgScreen.soundOffButton(root) ?: return
+        lastMuteAt = now
+        Log.d(TAG, "muting the covered feed")
+        button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     /** Top edge of the on-screen keyboard, or null when it's closed. */
@@ -514,6 +624,14 @@ class FocusService : AccessibilityService(), GateListener {
     companion object {
         private const val TAG = "SocialNeat"
         private const val LEAVE_SETTLE_MS = 700L
+        private const val EXIT_GRACE_MS = 600L
+        private const val REVEAL_TIMEOUT_MS = 400L
+        private const val WATCH_MS = 150L
+        private const val GONE_MS = 300L
+
+        /** The service while it is switched on, so a pause can switch it off. */
+        var running: FocusService? = null
+            private set
 
         /** Windows that pop up over Instagram without closing it: system UI, share sheet, photo picker, permission prompts. */
         private val TRANSIENT_PACKAGES = setOf(

@@ -57,13 +57,20 @@ class IgScreen private constructor() {
             "profile_tab" to Tab.PROFILE,
         )
 
-        /** A typical layout, used to build every panel ahead of time. */
-        fun template() = IgScreen().apply {
-            screen = Rect(0, 0, 1080, 2400)
-            tabBar = Rect(0, 2200, 1080, 2400)
-            feedActionBar = Rect(0, 100, 1080, 250)
-            storiesTray = Rect(0, 250, 1080, 600)
-            searchBar = Rect(0, 100, 1080, 250)
+        /** A typical layout for a screen this size, used to build panels ahead of time. */
+        fun template(width: Int, height: Int) = IgScreen().apply {
+            screen = Rect(0, 0, width, height)
+            tabBar = Rect(0, height * 11 / 12, width, height)
+            feedActionBar = Rect(0, height / 24, width, height / 10)
+            storiesTray = Rect(0, height / 10, width, height / 4)
+            searchBar = Rect(0, height / 24, width, height / 10)
+        }
+
+        /** The feed video's sound button while its sound is on, or null. Instagram labels it for screen readers. */
+        fun soundOffButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            var node = root.findAccessibilityNodeInfosByText("Turn sound off").firstOrNull()
+            while (node != null && !node.isClickable) node = node.parent
+            return node
         }
 
         private fun AccessibilityNodeInfo.bounds() = Rect().also { getBoundsInScreen(it) }

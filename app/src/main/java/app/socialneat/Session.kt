@@ -23,7 +23,7 @@ val PURPOSES = listOf(
     Purpose(R.drawable.ic_stories, "Watch stories", setOf(Section.STORIES), 5),
     Purpose(R.drawable.ic_post, "Post something", emptySet(), 10),
     Purpose(R.drawable.ic_search, "Look someone up", setOf(Section.SEARCH), 2),
-    Purpose(R.drawable.ic_browse, "Just browsing", Section.entries.toSet(), 10),
+    Purpose(R.drawable.ic_browse, "Just browsing", emptySet(), 10), // everything starts off: switch on only what you came for
 )
 
 val MINUTE_CHOICES = listOf(2, 5, 10, 15, 30)

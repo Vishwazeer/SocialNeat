@@ -35,8 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +57,7 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     private var serviceOn by mutableStateOf(false)
     private var refresh by mutableIntStateOf(0)
+    private var showDisclosure by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -66,17 +65,26 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        showDisclosure = !Consent.given(this)
         setContent {
             SocialNeatTheme {
                 LaunchedEffect(Unit) {
-                    while (true) { delay(5000); refresh++ }
+                    while (true) { delay(2000); reload() }
                 }
+                if (showDisclosure) return@SocialNeatTheme DisclosureScreen(
+                    onAgree = {
+                        Consent.give(this)
+                        showDisclosure = false
+                        if (!serviceOn) openAccessibility()
+                    },
+                    onDecline = { showDisclosure = false },
+                )
                 HomeScreen(
                     context = this,
                     serviceOn = serviceOn,
                     refresh = refresh,
-                    onChanged = { refresh++ },
-                    onOpenAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                    onChanged = ::reload,
+                    onOpenAccessibility = { if (Consent.given(this)) openAccessibility() else showDisclosure = true },
                     onOpenAppInfo = {
                         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                     },
@@ -92,9 +100,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        serviceOn = isServiceEnabled(this)
-        refresh++
+        Pause.catchUp(this)
+        reload()
         Updater.maybeCheck(this)
+    }
+
+    private fun openAccessibility() = startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    private fun reload() {
+        serviceOn = isServiceEnabled(this) && Consent.given(this)
+        refresh++
     }
 }
 
@@ -105,7 +120,7 @@ fun isServiceEnabled(context: Context): Boolean {
 }
 
 @Composable
-private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier
             .fillMaxWidth()
@@ -225,50 +240,40 @@ private fun LimitPanel(context: Context, refresh: Int, onChanged: () -> Unit) {
     }
 }
 
+/** While paused: when the blocker comes back, or how to bring it back. */
 @Composable
-private fun UpdatesPanel(context: Context, refresh: Int, onChanged: () -> Unit) {
-    @Suppress("UNUSED_EXPRESSION") refresh
-    val auto = Updater.autoUpdate(context)
-    val canInstall = Updater.canInstall(context)
-    var status by remember { mutableStateOf(Updater.status(context)) }
-    LaunchedEffect(refresh) { status = Updater.status(context) }
+private fun PausedPanel(context: Context, until: Long, onChanged: () -> Unit, onOpenAccessibility: () -> Unit) {
+    val auto = Pause.canResumeItself(context)
+    val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(until))
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Paused for banking", style = Type.title)
+            Text(
+                if (auto) "Accessibility is off, so banking apps can run. SocialNeat switches back on by itself, some time after $time."
+                else "Accessibility is off, so banking apps can run. Switch SocialNeat focus blocker back on when you're done.",
+                style = Type.body,
+            )
+            PrimaryButton(if (auto) "Turn back on now" else "Open Accessibility settings") {
+                if (!Pause.end(context)) onOpenAccessibility()
+                onChanged()
+            }
+        }
+    }
+}
+
+@Composable
+private fun PausePanel(context: Context, onChanged: () -> Unit) {
     Panel {
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Install updates automatically", style = Type.rowTitle)
-                    Text("New versions from GitHub, whenever you're online", style = Type.small)
-                }
-                Switch(
-                    checked = auto,
-                    onCheckedChange = { Updater.setAutoUpdate(context, it); onChanged() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = LichenInk, checkedTrackColor = Lichen, checkedBorderColor = Lichen,
-                        uncheckedThumbColor = InkSubtle, uncheckedTrackColor = Surface2, uncheckedBorderColor = Hairline,
-                    ),
-                )
-            }
+            Text("Banking app won't open?", style = Type.title)
+            Text(
+                "Some refuse to run while SocialNeat's accessibility is on. Pause switches it fully off" +
+                    (if (Pause.canResumeItself(context)) " for at least ${Pause.MINUTES} minutes." else " until you switch it back on.") +
+                    " There's also a SocialNeat tile you can add to Quick Settings.",
+                style = Type.small,
+            )
             Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("v${Updater.currentVersion(context)}", style = Type.mono.copy(fontSize = 13.sp, color = InkMuted))
-                Text("  ·  $status", style = Type.small.copy(color = InkSubtle), modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(14.dp))
-            if (!canInstall) {
-                Text("Android needs your OK once before SocialNeat can install its own updates.", style = Type.small.copy(color = Lichen))
-                Spacer(Modifier.height(10.dp))
-                SecondaryButton("Allow installing updates") {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            SecondaryButton("Check and update now") {
-                status = "Checking…"
-                Updater.check(context, install = true) { onChanged() }
-            }
+            SecondaryButton("Pause for banking") { Pause.start(context); onChanged() }
         }
     }
 }
@@ -284,9 +289,10 @@ private fun SetupPanel(onOpenAccessibility: () -> Unit, onOpenAppInfo: () -> Uni
                     "reel's author and caption. None of this is saved or sent anywhere.",
                 style = Type.body.copy(color = Ink),
             )
-            listOf(
+            listOfNotNull(
                 "Open Accessibility settings, find SocialNeat focus blocker under Downloaded apps and switch it on.",
-                "Greyed out? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again.",
+                "Greyed out? Open App info, tap the three dots at the top right, choose Allow restricted settings, then try again."
+                    .takeIf { BuildConfig.FLAVOR != "play" }, // Android only restricts apps from outside a store
                 "On Xiaomi, set Battery saver to No restrictions and turn on Autostart in App info.",
             ).forEachIndexed { n, text ->
                 Row {
@@ -333,16 +339,21 @@ private fun HomeScreen(
             StatusPill(serviceOn)
         }
 
-        if (!serviceOn) Box(Modifier.reveal(1)) { SetupPanel(onOpenAccessibility, onOpenAppInfo) }
+        val pausedUntil = Pause.until(context)
+        if (!serviceOn) Box(Modifier.reveal(1)) {
+            if (pausedUntil > 0) PausedPanel(context, pausedUntil, onChanged, onOpenAccessibility)
+            else SetupPanel(onOpenAccessibility, onOpenAppInfo)
+        }
 
         Box(Modifier.reveal(2)) { TodayPanel(used, limit) }
         Box(Modifier.reveal(3)) { LimitPanel(context, refresh, onChanged) }
 
         if (serviceOn) Box(Modifier.reveal(4).padding(top = 4.dp)) { PrimaryButton("Open Instagram", onClick = onOpenInstagram) }
 
+        if (serviceOn) Box(Modifier.reveal(4)) { PausePanel(context, onChanged) }
+
         Spacer(Modifier.height(4.dp))
-        Text("UPDATES", style = Type.label, modifier = Modifier.padding(start = 4.dp).reveal(5))
-        Box(Modifier.reveal(5)) { UpdatesPanel(context, refresh, onChanged) }
+        UpdatesSection(context, refresh, onChanged)
 
         if (wins > 0) {
             Text(
@@ -365,6 +376,16 @@ private fun HomeScreen(
                 Text(text, style = Type.body)
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Text(
+            "Privacy policy",
+            style = Type.small.copy(color = Lichen),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) } }
+                .padding(horizontal = 4.dp, vertical = 14.dp),
+        )
+        Spacer(Modifier.height(12.dp))
     }
 }
+
+private const val PRIVACY_URL = "https://github.com/Vishwazeer/SocialNeat/blob/main/PRIVACY.md"
